@@ -1,0 +1,76 @@
+name: Lab 4.2 - CI/CD Pipeline
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+env:
+  BUILD_CONFIGURATION: Release
+  PROJECT: src/UnlimitedParts/UnlimitedParts.csproj
+
+jobs:
+  build:
+    name: Build and test
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@v6
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Restore dependencies
+        run: dotnet restore "$PROJECT"
+
+      - name: Build application
+        run: dotnet build "$PROJECT" -c "$BUILD_CONFIGURATION" --no-restore
+
+      - name: Publish application
+        run: dotnet publish "$PROJECT" -c "$BUILD_CONFIGURATION" --no-build -o publish
+
+      - name: Test and export website
+        run: |
+          dotnet publish/UnlimitedParts.dll --urls http://127.0.0.1:5080 > app.log 2>&1 &
+          PID=$!
+          trap 'kill "$PID" 2>/dev/null || true' EXIT
+
+          curl -fsS --retry 10 --retry-connrefused --retry-delay 1 http://127.0.0.1:5080/health | grep -Fx OK
+
+          mkdir -p site
+          curl -fsS http://127.0.0.1:5080/ > site/index.html
+          grep -F "Unlimited Parts" site/index.html
+          echo "Website tests passed"
+
+      - name: Upload website artifact
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: site
+
+  deploy:
+    name: Deploy website
+    needs: build
+    runs-on: ubuntu-latest
+
+    permissions:
+      pages: write
+      id-token: write
+
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
